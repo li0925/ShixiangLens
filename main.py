@@ -45,7 +45,7 @@ def main():
     if len(sys.argv) == 2 and os.path.isfile(sys.argv[1]):
         from PyQt5.QtGui import QImage
         controller.add_pin(QImage(sys.argv[1]))
-    else:
+    elif not controller.tray or ('--tray' not in sys.argv and not controller.prefs.data['startup']):
         controller.show_home()
     app.aboutToQuit.connect(controller.shutdown)
     return app.exec_()

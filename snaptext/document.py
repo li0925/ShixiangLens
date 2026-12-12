@@ -1,9 +1,10 @@
 """Editable image and non-destructive annotation history in physical pixels."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import math
 
-from PyQt5.QtCore import QObject, pyqtSignal, QPointF, QRect, QRectF, Qt
-from PyQt5.QtGui import QImage, QPainter, QPen, QColor, QPolygonF, QFont, QTransform
+from PyQt5.QtCore import QObject, pyqtSignal, QPointF, QRectF, Qt
+from PyQt5.QtGui import (QImage, QPainter, QPen, QColor, QPolygonF, QFont, QTransform,
+                         QFontMetricsF, QPainterPath, QPainterPathStroker)
 
 
 @dataclass
@@ -13,6 +14,76 @@ class Mark:
     color: str = '#ed4141'
     width: int = 3
     text: str = ''
+
+
+def ensure_paintable(image):
+    """Make palette and monochrome inputs usable as color annotation surfaces."""
+    if image.format() in (QImage.Format_Indexed8, QImage.Format_Mono, QImage.Format_MonoLSB,
+                          QImage.Format_Grayscale8, QImage.Format_Alpha8):
+        # Qt silently rejects painting on Indexed8, including opaque masks.
+        target = QImage.Format_ARGB32 if image.hasAlphaChannel() else QImage.Format_RGB32
+        result = image.convertToFormat(target)
+    elif image.format() == QImage.Format_Grayscale16:
+        result = image.convertToFormat(QImage.Format_RGBA64)
+    else:
+        result = QImage(image)
+    if result.devicePixelRatio() != 1:
+        result.setDevicePixelRatio(1)
+    return result
+
+
+def _arrow_head(a, b, width):
+    angle = math.atan2(b.y() - a.y(), b.x() - a.x())
+    length = max(14, width * 4)
+    return QPolygonF([b] + [QPointF(b.x() - length * math.cos(direction),
+                                   b.y() - length * math.sin(direction))
+                           for direction in (angle - .45, angle + .45)])
+
+
+def _text_layout(mark, size):
+    origin = mark.points[0]
+    font = QFont('Microsoft YaHei')
+    font.setPixelSize(max(16, mark.width * 6))
+    return font, QRectF(origin.x(), origin.y(), max(1, size.width() - origin.x()),
+                        max(1, size.height() - origin.y()))
+
+
+def _hits_mark(mark, area, size):
+    """Hit-test the rendered stroke, not just its first and last control points."""
+    if not mark.points:
+        return False
+    a, b = mark.points[0], mark.points[-1]
+    bounds = QRectF(a, b).normalized()
+    if mark.tool == 'text':
+        font, limits = _text_layout(mark, size)
+        text_rect = QFontMetricsF(font).boundingRect(limits, Qt.TextWrapAnywhere, mark.text)
+        return area.intersects(text_rect.intersected(limits))
+    if mark.tool in ('mask', 'mosaic', 'blur', 'highlight'):
+        return area.intersects(QRectF(bounds.toAlignedRect()))
+    path = QPainterPath()
+    if mark.tool == 'pen':
+        path.addPolygon(QPolygonF(mark.points))
+    elif mark.tool == 'ellipse':
+        path.addEllipse(bounds)
+    elif mark.tool == 'rect':
+        path.addRect(bounds)
+    else:
+        path.moveTo(a)
+        path.lineTo(b)
+        if mark.tool == 'arrow' and a != b:
+            head = _arrow_head(a, b, mark.width)
+            if head.intersects(QPolygonF(area)):
+                return True
+            path.addPolygon(head)
+            path.closeSubpath()
+    if path.isEmpty():
+        pad = mark.width / 2
+        return area.adjusted(-pad, -pad, pad, pad).contains(a)
+    stroke = QPainterPathStroker()
+    stroke.setWidth(mark.width)
+    stroke.setCapStyle(Qt.RoundCap)
+    stroke.setJoinStyle(Qt.RoundJoin)
+    return stroke.createStroke(path).intersects(area)
 
 
 def draw_mark(image, mark):
@@ -42,6 +113,15 @@ def draw_mark(image, mark):
         painter.end()
         return
     painter = QPainter(image)
+    paint_vector(painter, mark, image.size())
+    painter.end()
+
+
+def paint_vector(painter, mark, size):
+    """Render the vector directly to a live canvas or an exported image."""
+    a, b = mark.points[0], mark.points[-1]
+    rect = QRectF(a, b).normalized()
+    painter.save()
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setPen(QPen(QColor(mark.color), mark.width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     if mark.tool == 'rect':
@@ -51,12 +131,8 @@ def draw_mark(image, mark):
     elif mark.tool in ('line', 'arrow'):
         painter.drawLine(a, b)
         if mark.tool == 'arrow' and a != b:
-            angle = math.atan2(b.y() - a.y(), b.x() - a.x())
-            length = max(14, mark.width * 4)
             painter.setBrush(QColor(mark.color))
-            painter.drawPolygon(QPolygonF([b, QPointF(b.x() - length * math.cos(angle - .45),
-                b.y() - length * math.sin(angle - .45)), QPointF(b.x() - length * math.cos(angle + .45),
-                b.y() - length * math.sin(angle + .45))]))
+            painter.drawPolygon(_arrow_head(a, b, mark.width))
     elif mark.tool == 'pen':
         if len(mark.points) == 1:
             painter.drawPoint(a)
@@ -66,15 +142,19 @@ def draw_mark(image, mark):
         color = QColor(mark.color)
         color.setAlpha(85)
         painter.fillRect(rect,color)
+    elif mark.tool == 'mask':
+        # Fully replace every covered pixel, including subpixel drag boundaries.
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.setOpacity(1.)
+        painter.fillRect(rect.toAlignedRect(), QColor('#102432'))
     elif mark.tool == 'eraser':
         painter.fillRect(rect, Qt.white)
     elif mark.tool == 'text':
-        font = QFont('Microsoft YaHei')
-        font.setPixelSize(max(16, mark.width * 6))
+        font, limits = _text_layout(mark, size)
         painter.setFont(font)
-        painter.drawText(QRectF(a.x(), a.y(), max(100, image.width() - a.x()),
-            max(100, image.height() - a.y())), Qt.TextWordWrap, mark.text)
-    painter.end()
+        painter.drawText(limits, Qt.TextWrapAnywhere, mark.text)
+    painter.restore()
 
 
 class ImageDocument(QObject):
@@ -82,10 +162,9 @@ class ImageDocument(QObject):
 
     def __init__(self, image):
         super().__init__()
-        if image.isNull():
+        self.base = ensure_paintable(image)
+        if self.base.isNull():
             raise ValueError('图片无效')
-        self.base = image.copy()
-        self.base.setDevicePixelRatio(1)
         self.marks = []
         self.past = []
         self.future = []
@@ -102,21 +181,28 @@ class ImageDocument(QObject):
 
     def render(self):
         if self._cache is None:
-            self._cache = self.base.copy()
+            self._cache = QImage(self.base)
             for mark in self.marks:
                 draw_mark(self._cache, mark)
         return QImage(self._cache)
 
     def add(self, mark):
-        self._checkpoint()
+        if not mark.points:
+            return
         if mark.tool == 'eraser':
-            region=QRectF(mark.points[0],mark.points[-1]).normalized()
-            self.marks=[item for item in self.marks if not region.intersects(
-                QRectF(item.points[0],item.points[-1]).normalized().adjusted(-item.width,-item.width,item.width,item.width))]
+            region = QRectF(mark.points[0], mark.points[-1]).normalized()
+            keep = [m for m in self.marks if not _hits_mark(m, region, self.base.size())]
+            if len(keep) == len(self.marks):
+                return
+            self._checkpoint()
+            self.marks = keep
             self._changed()
             return
+        self._checkpoint()
         self.marks.append(mark)
-        self._changed()
+        if self._cache is not None:
+            draw_mark(self._cache, mark)
+        self.changed.emit()
 
     def undo(self):
         if self.past:
@@ -131,11 +217,11 @@ class ImageDocument(QObject):
             self._changed()
 
     def replace(self, image):
+        image = ensure_paintable(image)
         if image.isNull():
             return
         self._checkpoint()
-        self.base = image.copy()
-        self.base.setDevicePixelRatio(1)
+        self.base = image
         self.marks = []
         self._changed()
 

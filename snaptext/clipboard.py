@@ -4,6 +4,8 @@ from PyQt5.QtCore import Qt,QSizeF
 
 
 def clipboard_image(mime):
+    if mime is None:
+        return QImage()
     if mime.hasImage():
         from PyQt5.QtGui import QPixmap
         value=mime.imageData()

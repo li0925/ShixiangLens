@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (QDialog, QVBoxLayout, QTabWidget, QWidget, QFormLay
 class Preferences:
     def __init__(self, path=None):
         self.path = Path(path) if path else Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)) / 'preferences.json'
-        self.data = dict(theme='#2878ed', font='Microsoft YaHei UI', font_size=10,
+        self.data = dict(theme='#006d77', font='Microsoft YaHei UI', font_size=10,
             capture_key='F1', paste_key='F3', ocr_key='Ctrl+Alt+O', restore=True,
             auto_detect=True, magnifier=True, toolbar=False, shadow=True, startup=False)
         self.data['tray_icon']=''
@@ -34,7 +34,17 @@ class PreferencesDialog(QDialog):
         super().__init__(parent)
         self.prefs = prefs
         self.setWindowTitle('拾像 Lens 首选项')
-        self.resize(460, 360)
+        self.resize(468, 366)
+        self.setStyleSheet("""
+            QDialog, QTabWidget::pane { background:#f7fafb; }
+            QWidget { color:#17364c; font:13px "Microsoft YaHei UI"; }
+            QTabWidget::pane { border:1px solid #cbdbe3; border-radius:6px; padding:7px; }
+            QTabBar::tab { padding:9px 18px; background:#edf2f4; }
+            QTabBar::tab:selected { background:#d8f3f2; color:#00676f; }
+            QPushButton { background:#fff; border:1px solid #c2d5dc; padding:6px 10px; border-radius:6px; }
+            QPushButton:hover { background:#e0f3f5; }
+            QLineEdit, QComboBox, QSpinBox { background:#fff; padding:4px; }
+        """)
         root = QVBoxLayout(self)
         tabs = QTabWidget()
         root.addWidget(tabs)
@@ -112,7 +122,7 @@ class PreferencesDialog(QDialog):
                     if self.startup.isChecked():
                         command='"'+sys.executable+'"'
                         if not getattr(sys,'frozen',False): command+=' "'+str(Path(__file__).resolve().parent.parent/'main.py')+'"'
-                        winreg.SetValueEx(registry,'SnapText',0,winreg.REG_SZ,command)
+                        winreg.SetValueEx(registry,'SnapText',0,winreg.REG_SZ,command+' --tray')
                     else:
                         try: winreg.DeleteValue(registry,'SnapText')
                         except FileNotFoundError: pass

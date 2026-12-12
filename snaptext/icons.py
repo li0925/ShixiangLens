@@ -8,7 +8,26 @@ def tool_icon(name):
     painter=QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setPen(QPen(QColor('#33465d'),1.6,Qt.SolidLine,Qt.RoundCap))
-    if name=='rect': painter.drawRect(4,5,16,14)
+    if name=='move':
+        painter.drawLine(12,3,12,21)
+        painter.drawLine(3,12,21,12)
+        painter.translate(12,12)
+        for i in range(4):
+            painter.drawLine(-3,-6,0,-9)
+            painter.drawLine(3,-6,0,-9)
+            painter.rotate(90)
+    elif name=='mask':
+        painter.fillRect(3,7,18,10,QColor('#18384b'))
+        painter.drawLine(4,4,12,4)
+        painter.drawLine(4,20,17,20)
+    elif name=='undo':
+        from PyQt5.QtGui import QPainterPath
+        path=QPainterPath(QPointF(4,10))
+        path.cubicTo(12,9,20,8,20,19)
+        painter.drawPath(path)
+        painter.drawLine(4,10,10,4)
+        painter.drawLine(4,10,10,16)
+    elif name=='rect': painter.drawRect(4,5,16,14)
     elif name=='ellipse': painter.drawEllipse(4,5,16,14)
     elif name=='line': painter.drawLine(4,19,20,5)
     elif name=='arrow':

@@ -1,6 +1,10 @@
-# v4.1.0 validation
+# 拾像 Lens 5.0.0 验证记录
 
-Windows x64, Python 3.9.12, PyQt5 5.15.11, RapidOCR 3.10.0, ONNX Runtime 1.19.2.
-35 automated checks passed. The bundled EXE completed offline Chinese/English OCR with the expected brand name and icon. Model-warmed two-line sample inference was about 0.124 s on the development computer; performance varies by image and hardware.
+2026-12-12，在 Windows x64、Python 3.9.12、PyQt5 5.15.11 环境下验证。OCR 使用 RapidOCR 3.10.0、PP-OCRv6 Small 与 ONNX Runtime CPU 1.19.2。
 
-Not yet independently tested on another clean Windows computer. Multi-monitor mixed-DPI combinations and arbitrary owner-drawn UI element detection require more testing. The startup registry option was not enabled during validation.
+- 80 项自动化测试全部通过。覆盖选区标注和调整、原位文字输入、撤销、贴图、行选择、异步识字取消和过期结果、分栏与规则表格、双图卷帘、热键冲突处理和增量备份。
+- Windows 便携版 EXE 自检通过。对合成图框选并绘制箭头后，使用贴图命令保留文档对象并验证撤销。内置模型两次识别出“截图文字提取 2026”和“Shixiang Lens 5.0”。
+- 退出 4.1 后复测，F1、F3、Ctrl+Alt+O 均成功注册。另用临时测试热键实测占用后释放，自动恢复注册成功。
+- 示例界面与 OCR 验证使用合成素材。负坐标、分数缩放测试使用模拟屏幕。尚未在独立的全新电脑和多台物理显示器上完成全量验证，未逐台测量端到端响应时间。
+
+复现步骤见使用指南。退出其他占用测试快捷键的应用后运行原生 Windows 测试。可执行文件自检命令为 `拾像 Lens.exe --verify 输出目录`。

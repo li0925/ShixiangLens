@@ -1,0 +1,93 @@
+name: Build and publish Lens 5.0.0
+on:
+  push:
+    branches: ['release/windows-v5.0.0']
+permissions:
+  contents: read
+concurrency: lens-windows-5-0-0
+jobs:
+  windows:
+    if: github.repository == 'li0925/ShixiangLens'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: v5.0.0
+      SOURCE: 0a6ad1537f3625e1b09742761b9705aa800fc4d1
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0a6ad1537f3625e1b09742761b9705aa800fc4d1
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.9'
+          architecture: x64
+      - name: Build the pinned Windows source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:SOURCE) { throw 'Source mismatch' }
+          python -m venv venv
+          & .\venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+          & .\venv\Scripts\python.exe -m PyInstaller --noconfirm SnapText.spec
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+      - name: Require editor and bilingual OCR self-test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-Item -LiteralPath 'dist\拾像 Lens.exe'
+          if ($exe.VersionInfo.FileVersion -ne '5.0.0') { throw 'Version mismatch' }
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--verify','verification' -PassThru -WindowStyle Hidden
+          if (!$p.WaitForExit(90000)) { throw 'Self-test timed out' }
+          $check = Get-Content 'verification/verification.json' -Encoding utf8 -Raw | ConvertFrom-Json
+          if ($p.ExitCode -ne 0 -or !$check.ok -or !$check.editor_ok -or !$check.inline_result -or !$check.icon_loaded) { throw 'Self-test failed' }
+          "Verified $($check.version) $($check.backend.model)"
+      - name: Assemble portable and source archives
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'ShixiangLens-v5.0.0'
+          git archive --prefix="$base/" --format=zip -o "$base-source.zip" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          New-Item -ItemType Directory -Path $base | Out-Null
+          Copy-Item -LiteralPath 'dist/拾像 Lens.exe','使用说明.txt','README.md','VALIDATION.md','LICENSE.txt','THIRD_PARTY_NOTICES.md',"$base-source.zip" -Destination $base
+          Copy-Item -LiteralPath 'third-party-licenses','docs' -Destination $base -Recurse
+          python -m zipfile -c "$base-win-x64.zip" "$base"
+          if ($LASTEXITCODE -ne 0) { throw 'Zip failed' }
+          python -c "import zipfile,sys;sys.exit(int(any(zipfile.ZipFile(f).testzip() for f in sys.argv[1:])))" "$base-win-x64.zip" "$base-source.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'CRC failure' }
+          Get-FileHash -Algorithm SHA256 -LiteralPath "$base-source.zip","$base-win-x64.zip" | ForEach-Object { $_.Hash.ToLower()+'  '+[IO.Path]::GetFileName($_.Path) } | Set-Content -Encoding ascii SHA256SUMS.txt
+      - name: Publish tested v5.0.0 only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          ## Windows 下载
+          
+          下载 `ShixiangLens-v5.0.0-win-x64.zip`，完整解压后运行 **拾像 Lens.exe**。无需安装 Python。升级前请先从托盘退出旧版。5.0 沿用原有设置和贴图恢复目录。
+          
+          ## 这一版怎么用
+          
+          - **截图直接标注**　按 F1 框选，A 画箭头、R 画矩形、T 写字、P 用画笔、M 实色遮挡。Enter 复制，F3 贴到桌面后还能继续撤销。
+          - **原位识字**　Ctrl+Alt+O 框选即识别。在截图或贴图上按住 Ctrl 拖选也可以。点选文字行，双击校对，Ctrl+C 复制。多栏文字可切换阅读顺序，规则表格可按制表符复制。
+          - **双图卷帘**　贴出两张图后右键选择对比，拖动分界线，滚轮同步缩放，X 交换，0 复位。
+          - **更顺手的贴图**　空格切换悬浮工具栏，缩放跟随鼠标。快捷键被占用时自动重试，移动贴图时避免重复编码。
+          
+          ## 验证与限制
+          
+          80 项自动测试通过。Windows x64 便携程序通过合成截图标注、贴图撤销与中英文离线 OCR 自检。截图不上传，自动备份可在首选项关闭。复杂表格与公式请对照原图，卷帘不做地理配准。程序暂未数字签名，尚未在另一台全新电脑上独立验证。
+          
+          [完整指南](https://github.com/li0925/ShixiangLens/blob/v5.0.0/docs/USER_GUIDE.md) · [问题反馈](https://github.com/li0925/ShixiangLens/issues)
+          
+          空天遥感数学交叉技术创新中心 · GPL-3.0-or-later
+          '@ | Set-Content -Encoding utf8 notes.md
+          $main = gh api repos/li0925/ShixiangLens/commits/main --jq .sha
+          if ($main -ne $env:SOURCE) { throw 'Main changed, stopping release' }
+          gh release create v5.0.0 ShixiangLens-v5.0.0-win-x64.zip ShixiangLens-v5.0.0-source.zip SHA256SUMS.txt --repo li0925/ShixiangLens --target $env:SOURCE --title '拾像 Lens v5.0.0 · 截图即标注，原位识字与双图对比' --notes-file notes.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release failed' }
+          gh release view v5.0.0 --repo li0925/ShixiangLens --json url,assets,tagName
